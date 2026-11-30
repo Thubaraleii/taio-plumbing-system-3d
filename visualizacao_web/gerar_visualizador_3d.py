@@ -74,6 +74,8 @@ RESOLUCAO_GRID_TOPO = 63  # pontos por eixo, so para o render (nao afeta o GemPy
 # decalques), entao 4 modos x N_CORTE posicoes multiplica o arquivo rapido; sem baixar a
 # resolucao/densidade dos decalques o HTML passava de 100MB (limite do GitHub sem LFS).
 # pra 110 quando a ferramenta de corte (frames por posicao) fez o HTML passar de 400MB
+import sys as _sys_itx; _sys_itx.path.insert(0, str(Path(__file__).parent))
+import intrusivas as itx  # classes das intrusivas (corpo + Alto/Baixo-Ti)
 EXAGERO_Z = 3.0  # fator de exagero vertical (relevo real e sutil frente a area horizontal)
 BASE_Z_ABSOLUTA = -600.0  # piso do "cubao" -- mesma cota usada em ../scripts/06_gerar_solidos_estilizados_cubao.py
 COR_SILL, COR_DIQUE = "#49B18C", "#AFEC7C"  # paleta do mapa geologico (soleira teal, dique verde claro)
@@ -179,8 +181,8 @@ COLORSCALE_HIPSOMETRICO = [[i / (len(CORES_HIPSOMETRICAS) - 1), cor] for i, cor 
 # em ../../2_Banco_de_Dados/scripts_etl/exportar_poligonos_cprm.py. Mesma
 # paleta das camadas (+ Serra Geral/aluviao/outros/sill+dique novos --
 # K_TPS_SILL/K_TPS_DIQUE, mesma cor dos corpos solidos do cubao).
-ORDEM_FORMACOES = NOMES_CAMADAS + ["Depósito quaternário", "Soleira", "Dique"]
-CORES_FORMACOES = CORES_CAMADAS + [COR_QUATERNARIO, COR_SILL, COR_DIQUE]
+ORDEM_FORMACOES = NOMES_CAMADAS + ["Depósito quaternário"] + itx.ROTULOS
+CORES_FORMACOES = CORES_CAMADAS + [COR_QUATERNARIO] + itx.CORES
 CORES_FORMACOES_MAPA = dict(zip(ORDEM_FORMACOES, CORES_FORMACOES))
 OFFSET_DECAL_Z = 3.0  # decalque um pouco acima do terreno, evita z-fighting
 
@@ -190,7 +192,7 @@ CHAVES_GEO = [f"geo_{nome}" for nome in ORDEM_FORMACOES]
 # geologicos -- todos regenerados por estado de corte.
 ORDEM_TRACES_RESTO = (
     [chave for k in range(N_CAMADAS) for chave in (f"camada_{k}_parede", f"camada_{k}_fundo")]
-    + ["quaternario_topo", "quaternario_fundo", "sill", "dique"] + CHAVES_GEO + ["topografia_satelite"]
+    + ["quaternario_topo", "quaternario_fundo"] + itx.CHAVES + CHAVES_GEO + ["topografia_satelite"]
 )
 
 
@@ -433,7 +435,7 @@ def construir_decal_cortado(geoms, elevacao_fn, eixo, valor_corte, bbox_amplo, i
 
 
 def montar_estado(eixo, j, invertido, grid_x, grid_y, grid_z, grid_contatos, topo_quat, fundo_quat,
-                   xs, ys, gdf_sill, gdf_dique, elevacao_fn, bbox_amplo,
+                   xs, ys, corpos_gdf, elevacao_fn, bbox_amplo,
                    formacoes_geoms, zmin_hipso, zmax_hipso, idx_satelite):
     """Monta os dados (x,y,z / i,j,k) de todas as traces pra um estado de
     corte -- eixo='x' corta em X, eixo='y' corta em Y; invertido troca qual
@@ -471,12 +473,10 @@ def montar_estado(eixo, j, invertido, grid_x, grid_y, grid_z, grid_contatos, top
     dados["quaternario_topo"] = dict(x=gx, y=gy, z=cortar(topo_quat))
     dados["quaternario_fundo"] = dict(x=gx, y=gy, z=cortar(fundo_quat))
 
-    dados["sill"] = construir_corpo_cortado(
-        gdf_sill, elevacao_fn, eixo, valor_corte, bbox_amplo, invertido=invertido,
-        base_fn=lambda x, y: elevacao_serra_alta(x, y, elevacao_fn), espessura_minima=ESPESSURA_MINIMA_SILL,
-    )
-    dados["dique"] = construir_corpo_cortado(gdf_dique, elevacao_fn, eixo, valor_corte, bbox_amplo,
-                                               invertido=invertido, base_absoluta=BASE_Z_ABSOLUTA)
+    for chave, _, _, grupo, _ in itx.CLASSES:   # soleiras e fingers: ate o topo da Serra Alta; diques: corpo vertical
+        kw = (dict(base_fn=lambda x, y: elevacao_serra_alta(x, y, elevacao_fn), espessura_minima=ESPESSURA_MINIMA_SILL)
+              if grupo == "Soleira" else dict(base_absoluta=BASE_Z_ABSOLUTA))
+        dados[chave] = construir_corpo_cortado(corpos_gdf[chave], elevacao_fn, eixo, valor_corte, bbox_amplo, invertido=invertido, **kw)
 
     for nome in ORDEM_FORMACOES:
         dados[f"geo_{nome}"] = construir_decal_cortado(
@@ -490,7 +490,7 @@ def montar_estado(eixo, j, invertido, grid_x, grid_y, grid_z, grid_contatos, top
 
 
 def trace_de_tipo(chave, payload):
-    if chave.endswith("_parede") or chave in ("sill", "dique") or chave.startswith("geo_"):
+    if chave.endswith("_parede") or chave in itx.CHAVES or chave.startswith("geo_"):
         return go.Mesh3d(**payload)
     return go.Surface(**payload)
 
@@ -531,9 +531,9 @@ def main():
     fundo_quat = np.where(mascara_quat, grid_z - QUATERNARIO_ESPESSURA_REAL, np.nan)
 
     gdf_lito = gpd.read_file(LITOLOGIA_ATUALIZADA)
-    gdf_sill = gdf_lito[gdf_lito["formacao"] == "Soleira"]
-    gdf_dique = gdf_lito[gdf_lito["formacao"] == "Dique"]
-    print(f"sill: {len(gdf_sill)} lobos, dique: {len(gdf_dique)} corpos (poligonos atualizados, ver litologia_processada.shp)")
+    gdf_lito = itx.rotular(gdf_lito)
+    corpos_gdf = {chave: gdf_lito[gdf_lito["unidade"] == rotulo] for chave, _, rotulo, _, _ in itx.CLASSES}
+    print("intrusivas por classe:", {k: len(g) for k, g in corpos_gdf.items()})
     elevacao_fn = montar_elevador(xyz)
     margem = 2000.0
     bbox_amplo = (xmin - margem, ymin - margem, xmax + margem, ymax + margem)
@@ -546,7 +546,7 @@ def main():
     # tem VARIOS poligonos (um por lobo/corpo), nao um so como as sedimentares
     # ja dissolvidas -- um dict comprehension simples sobrescreveria e
     # deixaria so o ultimo lobo.
-    formacoes_geoms = gdf_lito.groupby("formacao")["geometry"].apply(list).to_dict()
+    formacoes_geoms = gdf_lito.groupby("unidade")["geometry"].apply(list).to_dict()
     print(f"Mapa geologico atualizado: {len(gdf_lito)} polígonos ({', '.join(formacoes_geoms)})")
     zmin_hipso, zmax_hipso = float(grid_z.min()), float(grid_z.max())
 
@@ -574,7 +574,7 @@ def main():
 
     def montar(eixo, j, invertido=False):
         return montar_estado(eixo, j, invertido, grid_x, grid_y, grid_z, grid_contatos, topo_quat, fundo_quat,
-                              xs, ys, gdf_sill, gdf_dique, elevacao_fn, bbox_amplo,
+                              xs, ys, corpos_gdf, elevacao_fn, bbox_amplo,
                               formacoes_geoms, zmin_hipso, zmax_hipso, idx_satelite)
 
     j_vals = np.linspace(J_MIN_CORTE, RESOLUCAO_GRID_TOPO, N_CORTE).astype(int)
@@ -624,10 +624,10 @@ def main():
         opacity=1.0, name="Depósito quaternário (fundo)", showlegend=False,
     ))
 
-    for i, (chave, nome, cor) in enumerate((("sill", "Soleira", COR_SILL), ("dique", "Dique", COR_DIQUE))):
+    for i, (chave, _, nome, _, cor) in enumerate(itx.CLASSES):
         fig.add_trace(go.Mesh3d(
             **estado_inicial[chave],
-            color=cor, opacity=1.0, name=nome, showlegend=True, legendrank=2 + i,
+            color=cor, opacity=1.0, name=nome, showlegend=len(corpos_gdf[chave]) > 0, legendrank=2 + i / 10,
             flatshading=True,
             lighting=dict(ambient=0.5, diffuse=0.8, specular=0.2),
         ))
