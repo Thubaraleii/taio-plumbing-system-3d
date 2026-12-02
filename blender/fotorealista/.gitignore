@@ -1,0 +1,7 @@
+# saidas regeneraveis pelos scripts (grandes): ficam locais
+*.blend
+*.blend1
+web/
+previews/
+texturas/*.png
+scripts_bpy/so_um_render.txt

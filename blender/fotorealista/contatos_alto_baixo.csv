@@ -1,0 +1,7 @@
+﻿ponto;corpo_alto;corpo_baixo;E_31982;N_31982;lat_sirgas;lon_sirgas;quem_corta_quem;observacao
+1;Dique Alto-Ti;Dique Baixo-Ti;592644;7023438;-26.907776;-50.067016;;
+2;Dique Alto-Ti;Dique Baixo-Ti;591254;7021764;-26.92298;-50.08089;;
+3;Dique Alto-Ti;Dique Baixo-Ti;588741;7019159;-26.946659;-50.106013;;
+4;Dique Alto-Ti;Soleira Baixo-Ti;585382;7016664;-26.969393;-50.139678;;
+5;Soleira Alto-Ti;Dique Baixo-Ti;589931;7010239;-27.027108;-50.093381;;
+6;Soleira Alto-Ti;Dique Baixo-Ti;584849;7006995;-27.056713;-50.144387;;o dique Baixo-Ti deste par estava sem sinal na camada original
