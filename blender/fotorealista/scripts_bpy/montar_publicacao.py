@@ -1,5 +1,5 @@
-"""Monta o produto publicavel do bloco (card "Modelo Plumbing System") nas duas linhas, a partir de web/bloco_3d_v5.html.
-  python montar_publicacao.py   (depois de montar_web5.py)
+"""Monta o produto publicavel do bloco (card "Modelo Plumbing System") nas duas linhas, a partir de web/bloco_3d_v6.html.
+  python montar_publicacao.py   (depois de montar_web6.py)
 Saidas: 4_GIT_TPS/plumb3d/ (linha TPS) e 4_GIT_TPS/_publicar_original/plumbing3d/ (linha original). Nao faz commit nem push."""
 import shutil
 import sys
@@ -26,7 +26,7 @@ def trocar(s, a, b):
     return s.replace(a, b)
 
 
-base = (AQUI.parent / "web" / "bloco_3d_v5.html").read_text(encoding="utf-8")
+base = (AQUI.parent / "web" / "bloco_3d_v6.html").read_text(encoding="utf-8")
 for nome, cfg in LINHAS.items():
     s = trocar(base, "<title>Bloco 3D Taió</title>",
                "<title>Modelo Plumbing System — Taió</title>\n" + ('<link rel="icon" type="image/png" href="assets/favicon.png">\n' if cfg["assets"] else ""))

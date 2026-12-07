@@ -56,7 +56,7 @@ HTML = r"""<!DOCTYPE html>
  <div class="g" id="camadas"><span>Grupo</span><button data-c="alto">Alto-Ti</button><button data-c="baixo">Baixo-Ti</button><span style="margin-left:8px">Nível</span><button data-c="mapeado">Mapeado</button><button data-c="inferido">Inferido</button><button data-c="hipotese">Hipótese</button><button data-c="relevo">Relevo</button><button data-c="faces">Rochas</button></div>
  <div class="g" id="topos"><span>Topo</span><button data-t="superficie" class="on">Geologia</button><button data-t="satelite">Satélite</button></div>
  <div class="g" id="cortes"><span>Corte</span><button data-k="off" class="on">Sem corte</button><button data-k="centros">Pelos dois centros</button><button data-k="ns">Norte–Sul</button><button data-k="lo">Leste–Oeste</button><input id="pos" type="range" min="2" max="98" value="50" aria-label="Posição do corte" disabled><button id="inverter" disabled>Inverter lado</button></div>
- <div class="g" id="lats"><span>Laterais</span><button id="proj" class="on">Projeção dos corpos</button></div>
+ <div class="g" id="lats"><span>Laterais</span><button id="proj" class="on">Corpos nas laterais</button></div>
  <div class="g" id="vistas"><span>Vista</span><button data-v="obliqua">Oblíqua</button><button data-v="oposta">Lado oposto</button><button data-v="lado">Perfil</button><button data-v="topo">Planta</button><button id="girar">Girar</button><button id="bleg" class="on">Legenda</button></div>
 </div>
 <div id="cena"><div id="carregando">Carregando o bloco…</div>
@@ -66,7 +66,7 @@ HTML = r"""<!DOCTYPE html>
   <div class="i"><i style="background:#fff;border-radius:50%;border:3px solid #222"></i><div><b>Amostra de geoquímica.</b> A maioria dos corpos não tem amostra: a classe deles é por associação</div></div>
   <div class="i"><i style="background:#8a8f99"></i><div><b>Mapeado</b> = opaco · <b>Inferido</b> = diques rasos mais escuros · <b>Hipótese</b> = translúcido e liso</div></div>
   <div class="i"><i style="background:transparent;border:3px solid #ff2fb4;border-radius:50%"></i><div><b>Anel magenta:</b> contato de mapa entre as classes, a verificar em campo</div></div>
-  <div class="i"><i style="background:repeating-linear-gradient(45deg,#ec6c14 0 3px,transparent 3px 6px);border:1px solid #ec6c14"></i><div><b>Listrado nas laterais:</b> projeção dos corpos de dentro do bloco. Eles não afloram nessas faces</div></div>
+  <div class="i"><i style="background:#ec6c14"></i><div><b>Corpos saindo das laterais:</b> extrapolação esquemática dos corpos a menos de 7 km de cada face (5 km atrás do plano de corte). Não são afloramento nem interseção com a face</div></div>
   <div class="camadas">
    <div class="i"><i style="background:#9ea08a"></i>Teresina</div><div class="i"><i style="background:#706e6c"></i>Serra Alta</div>
    <div class="i"><i style="background:#4a443e"></i>Irati</div><div class="i"><i style="background:#b09c70"></i>Palermo</div>
@@ -268,6 +268,7 @@ const quad = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), matCorte); quad.f
 const cenaCapa = new THREE.Scene(); cenaCapa.add(quad);
 const cenaPar = new THREE.Scene();
 const corpos = [];                                       // {o, ti, nivel, par, proj: []}
+const uPlano = {nc: {value: new THREE.Vector3(1, 0, 0)}, sc: {value: 0}};   // plano de corte visto pelo lado mantido
 function prepararCorpos() {
   for (const nivel of ['mapeado', 'inferido', 'hipotese']) for (const o of grupos[nivel]) {
     const par = new THREE.Mesh(o.geometry, matParidade); par.matrixAutoUpdate = false; par.matrix.copy(o.matrixWorld); par.frustumCulled = false;
@@ -276,7 +277,7 @@ function prepararCorpos() {
   // ordem de desenho na face: hipotese, inferido, mapeado; Baixo-Ti antes, Alto-Ti por cima (ordem de corte hipotetica)
   const ordem = c => (c.ti === 'alto' ? 3 : 0) + {hipotese: 0, inferido: 1, mapeado: 2}[c.nivel];
   corpos.sort((a, b) => ordem(a) - ordem(b));
-  // projecao nas quatro faces: a mesma malha achatada contra a face, listrada para nao parecer corte
+  // laterais: os corpos a menos de 7 km de cada face atravessam a parede com volume (extrapolacao esquematica)
   const caixaFace = {};
   for (const f of malhasFace) { const bx = new THREE.Box3().setFromObject(f.o); (caixaFace[f.face] ||= new THREE.Box3()).union(bx); }
   for (const face of Object.keys(FACES)) {
@@ -285,35 +286,81 @@ function prepararCorpos() {
     const dentro = {leste: LX1, oeste: LX0, sul: LZ1, norte: LZ0}[face];
     for (const c of corpos) {
       const nivel = {hipotese: 0, inferido: 1, mapeado: 2}[c.nivel] + (c.ti === 'alto' ? 3 : 0);
-      const m = new THREE.ShaderMaterial({side: THREE.DoubleSide, vertexShader: VERT, clippingPlanes: RECORTE, clipping: true,
-        uniforms: {...uGrade, cor: {value: new THREE.Color(FLAT[c.ti][c.nivel])}, dentro: {value: dentro}, eixoX: {value: eixo === 'x' ? 1 : 0}},
-        fragmentShader: `varying vec3 vP; uniform vec3 cor; uniform float dentro, eixoX; ${GLSL_GRADE}
+      const m = new THREE.ShaderMaterial({side: THREE.DoubleSide, clippingPlanes: RECORTE, clipping: true,
+        uniforms: {...uGrade, cor: {value: new THREE.Color(FLAT[c.ti][c.nivel])}, grao: {value: tex('diabasio_a')}, dentro: {value: dentro},
+          eixoX: {value: eixo === 'x' ? 1 : 0}, sinal: {value: sinal}, borda: {value: borda}, prof: {value: 7.0}, alt: {value: 0.12}},
+        vertexShader: `uniform float dentro, eixoX, sinal, borda, prof, alt; varying vec3 vP, vQ; varying float vD;
+          #include <clipping_planes_pars_vertex>
+          void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vQ = w.xyz;
+            vD = (dentro - (eixoX > 0.5 ? w.x : w.z)) * sinal;                    // distancia para dentro da face
+            float fora = borda + sinal * (0.008 + alt * (1.0 - vD / prof));      // colado na face; os mais proximos por cima
+            if (eixoX > 0.5) w.x = fora; else w.z = fora;
+            vP = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+          #include <clipping_planes_vertex>
+          }`,
+        fragmentShader: `varying vec3 vP, vQ; varying float vD; uniform vec3 cor; uniform sampler2D grao; uniform float dentro, eixoX, prof; ${GLSL_GRADE}
           #include <clipping_planes_pars_fragment>
           void main(){
             #include <clipping_planes_fragment>
+            if (vD > prof) discard;
             vec3 q = vP; if (eixoX > 0.5) q.x = dentro; else q.z = dentro;
-            if (vP.y > texture2D(gB, uvG(q)).z - 0.22 || vP.y < fundo) discard;
-            float u = eixoX > 0.5 ? vP.z : vP.x;
-            if (fract((u + vP.y * 2.2) / 0.62) > 0.56) discard;
-            gl_FragColor = vec4(cor, 1.0);
+            if (vP.y > texture2D(gB, uvG(q)).z - 0.12 || vP.y < fundo) discard;
+            vec3 n = normalize(cross(dFdx(vQ), dFdy(vQ)));
+            vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
+            vec3 t = vQ / 1.4;
+            vec3 g = texture2D(grao, t.zy).rgb * w.x + texture2D(grao, t.xz).rgb * w.y + texture2D(grao, t.xy).rgb * w.z;
+            float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
+            float luz = 0.45 + 0.75 * abs(dot(n, normalize(vec3(0.35, 0.85, 0.4))));
+            float saida = mix(1.0, 0.5, clamp(vD / prof, 0.0, 1.0));              // base escurecida onde fura a rocha
+            gl_FragColor = vec4(cor * (0.5 + 7.0 * l) * luz * saida, 1.0);
             #include <colorspace_fragment>
           }`});
       const p = new THREE.Mesh(c.o.geometry, m);
-      const S = new THREE.Matrix4().makeScale(eixo === 'x' ? 0.0004 : 1, 1, eixo === 'z' ? 0.0004 : 1);
-      const T = new THREE.Matrix4().makeTranslation(eixo === 'x' ? borda + sinal * (0.04 + 0.025 * nivel) : 0, 0, eixo === 'z' ? borda + sinal * (0.04 + 0.025 * nivel) : 0);
-      p.matrixAutoUpdate = false; p.matrix.multiplyMatrices(T, S).multiply(c.o.matrixWorld); p.frustumCulled = false; p.userData.face = face;
+      p.matrixAutoUpdate = false; p.matrix.copy(c.o.matrixWorld); p.frustumCulled = false; p.userData.face = face;
       scene.add(p); c.proj.push(p);
     }
+  }
+  // face de corte: os corpos logo atras do plano aparecem nela com o mesmo desenho das laterais
+  for (const c of corpos) {
+    const m = new THREE.ShaderMaterial({side: THREE.DoubleSide,
+      uniforms: {...uGrade, ...uPlano, cor: {value: new THREE.Color(FLAT[c.ti][c.nivel])}, grao: {value: tex('diabasio_a')}, prof: {value: 5.0}, alt: {value: 0.12}},
+      vertexShader: `uniform float sc, prof, alt; uniform vec3 nc; varying vec3 vP, vQ; varying float vD;
+        void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vQ = w.xyz;
+          vD = sc - dot(nc, w.xyz);                                          // distancia para tras do plano de corte
+          w.xyz += nc * (vD + 0.008 + alt * (1.0 - clamp(vD / prof, 0.0, 1.0)));
+          vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+        fragmentShader: `varying vec3 vP, vQ; varying float vD; uniform vec3 cor; uniform sampler2D grao; uniform float prof, sc; uniform vec3 nc; ${GLSL_GRADE}
+          void main(){
+            if (vD < 0.0 || vD > prof) discard;
+            vec3 q = vQ + nc * vD;                                              // ponto sobre o plano de corte
+            if (q.x < lim.x || q.x > lim.y || q.z < lim.z || q.z > lim.w) discard;
+            if (vP.y > texture2D(gB, uvG(q)).z - 0.12 || vP.y < fundo) discard;
+            vec3 n = normalize(cross(dFdx(vQ), dFdy(vQ)));
+            vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
+            vec3 t = vQ / 1.4;
+            vec3 g = texture2D(grao, t.zy).rgb * w.x + texture2D(grao, t.xz).rgb * w.y + texture2D(grao, t.xy).rgb * w.z;
+            float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
+            float luz = 0.45 + 0.75 * abs(dot(n, normalize(vec3(0.35, 0.85, 0.4))));
+            float saida = mix(1.0, 0.5, clamp(vD / prof, 0.0, 1.0));              // base escurecida onde fura a rocha
+            gl_FragColor = vec4(cor * (0.5 + 7.0 * l) * luz * saida, 1.0);
+            #include <colorspace_fragment>
+          }`});
+    const p = new THREE.Mesh(c.o.geometry, m);
+    p.matrixAutoUpdate = false; p.matrix.copy(c.o.matrixWorld); p.frustumCulled = false; p.visible = false; scene.add(p); c.corteProj = p;
   }
   // todas as pecas do bloco passam a respeitar o plano de corte
   const mats = new Set(); scene.traverse(o => { if (o.isMesh) mats.add(o.material); });
   for (const f of malhasFace) { mats.add(f.base); mats.add(f.fant); }
   [mRelevo, mAnel].forEach(m => mats.add(m));
+  for (const c of corpos) mats.delete(c.corteProj.material);   // ficam sobre o plano: nao podem ser recortados
   mats.forEach(m => m.clippingPlanes = RECORTE);
 }
 function atualizarProjecao() {
-  const mostra = comProj && !raioX && corte === 'off' && visivel.faces;
-  for (const c of corpos) for (const p of c.proj) p.visible = mostra && c.o.userData.ativo;
+  const mostra = comProj && !raioX && visivel.faces;
+  for (const c of corpos) {
+    for (const p of c.proj) p.visible = mostra && c.o.userData.ativo;
+    c.corteProj.visible = mostra && corte !== 'off' && c.o.userData.ativo;
+  }
 }
 // plano de corte (referencial three: x = leste, z = sul)
 const EIXOS = [new THREE.Vector3(-5.696, 0, 3.097), new THREE.Vector3(5.319, 0, -11.158)];   // centros dos sistemas Alto-Ti e Baixo-Ti (km)
@@ -332,6 +379,7 @@ function posicionarCorte() {
   const s = meio + f * (f > 0 ? Math.max(...cantos) - meio : meio - Math.min(...cantos));
   plano.set(n.clone().multiplyScalar(-lado), lado * s);      // visivel: lado*(s - n.p) >= 0
   uCam.nrm.value.copy(n);
+  uPlano.nc.value.copy(n).multiplyScalar(lado); uPlano.sc.value = lado * s;
   quad.position.copy(n).multiplyScalar(s); quad.position.y = centro.y; quad.lookAt(quad.position.clone().add(n));
   precisa = true;
 }
@@ -345,7 +393,6 @@ function escolherCorte(k) {
   corte = k; lado = 1; document.getElementById('pos').value = 50;
   document.querySelectorAll('#cortes button[data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === k));
   document.getElementById('pos').disabled = document.getElementById('inverter').disabled = k === 'off';
-  document.getElementById('proj').disabled = k !== 'off';
   document.getElementById('avisocorte').style.display = k === 'off' ? 'none' : 'block';
   aplicar(); posicionarCorte(); if (k === 'off') vista('obliqua'); else olharCorte();
 }
